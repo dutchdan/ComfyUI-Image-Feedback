@@ -39,8 +39,7 @@ class ImageFeedbackSend:
             "hidden": {"unique_id": "UNIQUE_ID"},
         }
 
-    RETURN_TYPES = ("IMAGE",)
-    RETURN_NAMES = ("images",)
+    RETURN_TYPES = ()
     FUNCTION = "send"
     OUTPUT_NODE = True
 
@@ -60,8 +59,7 @@ class ImageFeedbackSend:
         os.makedirs(out_dir, exist_ok=True)
         img = (255.0 * source[0].cpu().numpy()).clip(0, 255).astype(np.uint8)
         Image.fromarray(img).save(os.path.join(out_dir, f"{unique_id}.png"))
-        # Pass the images through untouched.
-        return (source,)
+        return ()
 
 
 NODE_CLASS_MAPPINGS = {
@@ -69,5 +67,5 @@ NODE_CLASS_MAPPINGS = {
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "ImageFeedbackSend": "Image Feedback (Send)",
+    "ImageFeedbackSend": "Image Feedback",
 }

@@ -163,7 +163,6 @@ async function sendImage() {
             widget.callback?.(data.name);
         }
         tgtNode.setDirtyCanvas?.(true, true);
-        showToast("Image Feedback: copied to clipboard and sent to target.");
     } catch (e) {
         showToast(`Image Feedback: paste into target failed (${e?.message ?? e}).`, true);
     }

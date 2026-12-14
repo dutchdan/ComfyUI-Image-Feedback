@@ -61,9 +61,7 @@
         {"name": "source", "type": "IMAGE", "link": 4},
         {"name": "target", "type": "IMAGE", "link": 5}
       ],
-      "outputs": [
-        {"name": "images", "type": "IMAGE", "links": [], "slot_index": 0}
-      ],
+      "outputs": [],
       "properties": {"Node name for S&R": "ImageFeedbackSend"},
       "widgets_values": []
     }
