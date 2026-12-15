@@ -10,7 +10,21 @@ const TOAST_ID = "image-feedback-toasts";
 // never offer yesterday's image as if it were fresh.
 const executedNodes = new Set();
 
-api.addEventListener("execution_start", () => executedNodes.clear());
+// Prompt id of the last execution the frontend saw start. The server node
+// stamps each temp copy with its prompt id; if our node is not in the set
+// for that run, its temp copy is from an older execution and must not be
+// trusted (source re-wired mid-session, node cache-skipped, etc.).
+let lastExecutedPromptId = null;
+
+// promptId per executed node id, recorded when the node ran, so the temp
+// copy can be validated against the run that produced it.
+const nodePromptIds = new Map();
+
+api.addEventListener("execution_start", (event) => {
+    executedNodes.clear();
+    nodePromptIds.clear();
+    lastExecutedPromptId = event?.detail?.prompt_id ?? null;
+});
 // ComfyUI dispatches `executing` with the bare node id as `detail`; some
 // frontends wrap it as { node: id }. Accept both.
 api.addEventListener("executing", (event) => {
@@ -18,12 +32,20 @@ api.addEventListener("executing", (event) => {
     const id = detail?.node ?? detail;
     if (typeof id === "number" || typeof id === "string") {
         executedNodes.add(String(id));
+        if (lastExecutedPromptId != null) {
+            nodePromptIds.set(String(id), String(lastExecutedPromptId));
+        }
     }
 });
-// `executed` carries the real (non-display) node id, which also covers nodes
-// shown through group wrappers.
+// `executed` carries the real (non-display) node id plus its prompt id, which
+// also covers nodes shown through group wrappers.
 api.addEventListener("executed", ({ detail }) => {
-    if (detail?.node != null) executedNodes.add(String(detail.node));
+    if (detail?.node != null) {
+        executedNodes.add(String(detail.node));
+        if (detail.prompt_id != null) {
+            nodePromptIds.set(String(detail.node), String(detail.prompt_id));
+        }
+    }
 });
 
 function showToast(message, isError = false) {
@@ -96,6 +118,22 @@ async function fetchSourceNodeImage(srcNode) {
     return null;
 }
 
+// Read the <id>.promptid sidecar the server node writes next to its temp
+// copy. Returns the prompt id of the execution that saved the image, or
+// null if there is no sidecar.
+async function fetchSidecarPromptId(safeId) {
+    const res = await fetch(
+        api.apiURL(
+            `/view?filename=${encodeURIComponent(
+                safeId
+            )}.promptid&subfolder=image_feedback&type=temp&_r=${Date.now()}`
+        )
+    );
+    if (!res.ok) return null;
+    const text = (await res.text()).trim();
+    return text.length ? text : null;
+}
+
 // Resolve the image without awaiting it: the promise is handed straight to
 // ClipboardItem so clipboard.write() stays inside the button's user activation
 // (the same pattern ComfyUI uses for its own Copy Image).
@@ -104,11 +142,20 @@ async function resolvePngBlob(node, srcNode) {
         try {
             // Same ASCII-safe id the Python node uses for the temp filename.
             const safeId = String(node.id).replace(/[^\w.-]/g, "_");
-            return await fetchPngBlob(
-                api.apiURL(
-                    `/view?filename=${encodeURIComponent(safeId)}.png&subfolder=image_feedback&type=temp`
-                )
-            );
+            // Trust the temp copy only if it was written by an execution we
+            // actually saw this node run. A sidecar from an older run (e.g.
+            // the source wire changed since) means the PNG is stale.
+            const sidecarId = await fetchSidecarPromptId(safeId);
+            const knownId = nodePromptIds.get(String(node.id));
+            if (sidecarId != null && (knownId == null || sidecarId === knownId)) {
+                return await fetchPngBlob(
+                    api.apiURL(
+                        `/view?filename=${encodeURIComponent(
+                            safeId
+                        )}.png&subfolder=image_feedback&type=temp`
+                    )
+                );
+            }
         } catch {
             // Stale/missing copy: fall back to what the source node shows.
         }
@@ -228,6 +275,8 @@ app.registerExtension({
     // A freshly loaded workflow has not executed anything yet.
     configure() {
         executedNodes.clear();
+        nodePromptIds.clear();
+        lastExecutedPromptId = null;
     },
 
     async beforeRegisterNodeDef(nodeType, nodeData) {

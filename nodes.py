@@ -33,7 +33,7 @@ def _sweep_stale_images():
         return
     with entries:
         for entry in entries:
-            if not entry.name.endswith(".png"):
+            if not entry.name.endswith((".png", ".promptid", ".png.tmp")):
                 continue
             try:
                 if entry.stat().st_mtime < cutoff:
@@ -76,7 +76,7 @@ class ImageFeedbackSend:
                     },
                 ),
             },
-            "hidden": {"unique_id": "UNIQUE_ID"},
+            "hidden": {"unique_id": "UNIQUE_ID", "prompt_id": "PROMPT_ID"},
         }
 
     RETURN_TYPES = ()
@@ -90,9 +90,13 @@ class ImageFeedbackSend:
         "wired to 'target'."
     )
 
-    def send(self, source, target, unique_id):
+    def send(self, source, target, unique_id, prompt_id=None):
         # Keep a copy of the source image so the frontend button can fetch it
         # at click time via /view?filename=<unique_id>.png&subfolder=image_feedback&type=temp
+        # A sidecar <unique_id>.promptid records which execution the copy came
+        # from, so the frontend can reject it when the node did not execute in
+        # the last run (e.g. source re-wired mid-session, or the node was
+        # served from cache).
         # NOTE: only the first image of a batch is copied (see README limits).
         # A failure here must never fail the whole execution: this node is
         # decorative plumbing, so log and carry on.
@@ -101,8 +105,13 @@ class ImageFeedbackSend:
                 return ()
             # ASCII mode matches JS's \w, so the frontend fetches the same name.
             safe_id = re.sub(r"[^\w.-]", "_", str(unique_id), flags=re.ASCII)
-            os.makedirs(_temp_dir(), exist_ok=True)
-            img = (255.0 * source[0].cpu().numpy()).clip(0, 255).astype(np.uint8)
+            temp_dir = _temp_dir()
+            os.makedirs(temp_dir, exist_ok=True)
+            img = 255.0 * source[0].cpu().numpy()
+            # NaN/Inf from a hiccupy upstream would cast to garbage bytes;
+            # map them into range before the uint8 cast.
+            img = np.nan_to_num(img, nan=0.0, posinf=255.0, neginf=0.0)
+            img = img.clip(0, 255).astype(np.uint8)
             if img.ndim == 3 and img.shape[2] == 4:
                 # RGBA/mask-batch tensors would make PIL's RGB path blow up.
                 img = img[..., :3]
@@ -110,7 +119,18 @@ class ImageFeedbackSend:
                 # Single-channel tensor: (H, W, 1) confuses PIL's mode
                 # detection, so drop the channel axis.
                 img = img[..., 0]
-            Image.fromarray(img).save(os.path.join(_temp_dir(), f"{safe_id}.png"))
+            png_path = os.path.join(temp_dir, f"{safe_id}.png")
+            # Save to a scratch name, then replace: os.replace is atomic on
+            # NTFS and POSIX, so a click can never /view-fetch a half-written
+            # PNG while this save is in flight.
+            tmp_path = png_path + ".tmp"
+            Image.fromarray(img).save(tmp_path)
+            os.replace(tmp_path, png_path)
+            try:
+                with open(png_path + ".promptid", "w") as fh:
+                    fh.write(str(prompt_id or ""))
+            except OSError:
+                pass
         except Exception:
             logging.exception("Image Feedback: could not save temp copy")
         return ()
