@@ -1,9 +1,39 @@
 import os
+import re
 
 import numpy as np
 from PIL import Image
 
 import folder_paths
+
+
+def _temp_dir():
+    return os.path.join(folder_paths.get_temp_directory(), "image_feedback")
+
+
+def _sweep_stale_images():
+    """Delete copies left over from previous server sessions.
+
+    ComfyUI's temp directory survives restarts, so without this sweep the
+    send button could fetch a stale image from an earlier session even if
+    the graph never ran in this one. Files written after this point are
+    guaranteed to come from a live-session execution.
+    """
+    try:
+        entries = os.listdir(_temp_dir())
+    except FileNotFoundError:
+        return
+    for name in entries:
+        if not name.endswith(".png"):
+            continue
+        try:
+            os.remove(os.path.join(_temp_dir(), name))
+        except OSError:
+            # Another process may hold the file; the next sweep will get it.
+            pass
+
+
+_sweep_stale_images()
 
 
 class ImageFeedbackSend:
@@ -53,12 +83,11 @@ class ImageFeedbackSend:
     def send(self, source, target, unique_id):
         # Keep a copy of the source image so the frontend button can fetch it
         # at click time via /view?filename=<unique_id>.png&subfolder=image_feedback&type=temp
-        out_dir = os.path.join(
-            folder_paths.get_temp_directory(), "image_feedback"
-        )
-        os.makedirs(out_dir, exist_ok=True)
+        # NOTE: only the first image of a batch is copied (see README limits).
+        safe_id = re.sub(r"[^\w.-]", "_", str(unique_id))
+        os.makedirs(_temp_dir(), exist_ok=True)
         img = (255.0 * source[0].cpu().numpy()).clip(0, 255).astype(np.uint8)
-        Image.fromarray(img).save(os.path.join(out_dir, f"{unique_id}.png"))
+        Image.fromarray(img).save(os.path.join(_temp_dir(), f"{safe_id}.png"))
         return ()
 
 

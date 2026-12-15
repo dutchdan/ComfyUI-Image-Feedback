@@ -11,7 +11,7 @@ No more right-click → *Copy Image*, alt-tab, right-click → *Paste from clipb
 
 The node has two IMAGE inputs, `source` and `target`. They are **identity wires, not data pipes**:
 
-- Wire **`source`** from the IMAGE output of the Preview Image or Save Image node whose image you want to copy. (In current ComfyUI builds both nodes pass their images through via an IMAGE output, so the wire comes straight from them.)
+- Wire **`source`** from the IMAGE output of the Preview Image or Save Image node whose image you want to copy. (In current ComfyUI builds both nodes pass their images through via an IMAGE output, so the wire comes straight from them. On older frontends they have no passthrough output — wire from anything upstream of them instead.)
 - Wire **`target`** from the IMAGE output of the Load Image node that should receive the paste.
 
 The tensors flowing through the node are decorative. During every graph execution the node keeps a copy of the source image in `ComfyUI/temp/image_feedback/<node_id>.png`; when you click **send**, the frontend button:
@@ -31,14 +31,14 @@ cd ComfyUI/custom_nodes
 git clone https://github.com/dutchdan/ComfyUI-Image-Feedback
 ```
 
-Restart ComfyUI. The node appears under `image/feedback` as **Image Feedback (Send)**.
+Restart ComfyUI. The node appears under `image/feedback` as **Image Feedback**.
 
 ## Usage
 
 1. Build a graph, e.g. the bundled `example_workflow.json`:
    - Load Image → Preview Image (what you want to copy)
    - Load Image (the receiver — can be anywhere on the canvas)
-   - Image Feedback (Send): `source` ← Preview/Save Image output, `target` ← Load Image output
+   - Image Feedback: `source` ← Preview/Save Image output, `target` ← Load Image output
 2. **Run the graph once** so the source image exists.
 3. Click **send** on the Image Feedback node.
 4. The image is on your clipboard *and* loaded into the target Load Image node. Paste it anywhere with Ctrl+V.

@@ -4,6 +4,17 @@ import { api } from "../../scripts/api.js";
 const NODE_TYPE = "ImageFeedbackSend";
 const TOAST_ID = "image-feedback-toasts";
 
+// Which ImageFeedback nodes have executed in the *current* graph/session.
+// The server sweeps its stale copies on startup; this tracker covers
+// mid-session staleness (graph switched or reloaded without a run), so we
+// never offer yesterday's image as if it were fresh.
+const executedNodes = new Set();
+
+api.addEventListener("execution_start", () => executedNodes.clear());
+api.addEventListener("executing", ({ detail }) => {
+    if (detail?.node != null) executedNodes.add(String(detail.node));
+});
+
 function showToast(message, isError = false) {
     let container = document.getElementById(TOAST_ID);
     if (!container) {
@@ -45,11 +56,13 @@ async function fetchPngBlob(url) {
 
 // Resolve the node connected to one of our IMAGE inputs.
 // Litegraph links come as arrays [id, originNode, originSlot, targetNode, targetSlot, type]
-// or, in newer builds, as objects with origin_id. Handle both.
+// or, in newer builds, as objects with origin_id. graph.links itself is a plain
+// object on the classic frontend but a Map on newer (LGWeb) canvases.
 function linkedNodeId(node, inputName) {
     const input = node.inputs?.find((i) => i.name === inputName);
     if (!input || input.link == null) return null;
-    const link = app.graph?.links?.[input.link];
+    const links = app.graph?.links;
+    const link = links instanceof Map ? links.get(input.link) : links?.[input.link];
     if (!link) return null;
     const originId = Array.isArray(link) ? link[1] : link.origin_id ?? link.originNodeId;
     return originId ?? null;
@@ -58,7 +71,7 @@ function linkedNodeId(node, inputName) {
 // Fallback: find the image the source node is currently displaying
 // (PreviewImage/SaveImage render via a DOM widget holding an <img>).
 async function fetchSourceNodeImage(srcNode) {
-    for (const widget of srcNode.widgets ?? []) {
+    for (const widget of srcNode?.widgets ?? []) {
         const root = widget.element ?? widget.domWidget?.element;
         const img = root?.querySelector?.("img") ?? (root?.tagName === "IMG" ? root : null);
         if (img?.src) return await fetchPngBlob(img.src);
@@ -94,45 +107,42 @@ async function sendImage() {
     }
 
     // 1. Get the image: prefer the copy our Python node saved during the last
-    //    execution; fall back to whatever the source node is displaying.
-    let pngPromise;
-    try {
-        pngPromise = fetchPngBlob(
-            api.apiURL(
-                `/view?filename=${encodeURIComponent(this.id)}.png&subfolder=image_feedback&type=temp`
-            )
-        );
-    } catch {
-        pngPromise = null;
-    }
-    if (!pngPromise) {
+    //    execution (only if this node actually executed since the graph was
+    //    loaded/run started); fall back to whatever the source node is showing.
+    let pngBlob = null;
+    if (executedNodes.has(String(this.id))) {
         try {
-            pngPromise = fetchSourceNodeImage(srcNode);
+            pngBlob = await fetchPngBlob(
+                api.apiURL(
+                    `/view?filename=${encodeURIComponent(this.id)}.png&subfolder=image_feedback&type=temp`
+                )
+            );
         } catch {
-            pngPromise = null;
+            pngBlob = null;
         }
     }
-    if (!pngPromise) {
+    if (!pngBlob) {
+        pngBlob = await fetchSourceNodeImage(srcNode).catch(() => null);
+    }
+    if (!pngBlob) {
         showToast("Image Feedback: no image yet — run the graph first.", true);
         return;
     }
 
-    // 2. Copy to clipboard. Passing the promise into ClipboardItem keeps the
-    //    user-activation from the button click alive (same trick the frontend
-    //    uses for its own Copy Image).
+    // 2. Copy to clipboard. Passing a (resolved) promise into ClipboardItem
+    //    keeps the user-activation from the button click alive (same trick
+    //    the frontend uses for its own Copy Image).
     try {
-        const write = navigator.clipboard.write([
-            new ClipboardItem({ "image/png": pngPromise }),
+        await navigator.clipboard.write([
+            new ClipboardItem({ "image/png": Promise.resolve(pngBlob) }),
         ]);
-        await write;
     } catch (e) {
         showToast(`Image Feedback: clipboard copy failed (${e?.message ?? e}).`, true);
         return;
     }
 
     // 3. Paste into the target LoadImage node.
-    const blob = await pngPromise;
-    const file = new File([blob], `feedback_${this.id}_${Date.now()}.png`, {
+    const file = new File([pngBlob], `feedback_${this.id}_${Date.now()}.png`, {
         type: "image/png",
     });
     try {
@@ -171,13 +181,26 @@ async function sendImage() {
 app.registerExtension({
     name: "ImageFeedback.SendButton",
 
+    // A freshly loaded workflow has not executed anything yet.
+    configure() {
+        executedNodes.clear();
+    },
+
     async beforeRegisterNodeDef(nodeType, nodeData) {
         if (nodeData.name !== NODE_TYPE) return;
 
         const onNodeCreated = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
             onNodeCreated?.apply(this, arguments);
-            this.addWidget("button", "send", null, () => sendImage.call(this), {
+            this.addWidget("button", "send", null, () => {
+                // Guard against double-clicks firing two clipboard writes
+                // and two uploads.
+                if (this._imageFeedbackSending) return;
+                this._imageFeedbackSending = true;
+                Promise.resolve(sendImage.call(this)).finally(
+                    () => (this._imageFeedbackSending = false)
+                );
+            }, {
                 serialize: false,
             });
             this.serialize_widgets = true;
