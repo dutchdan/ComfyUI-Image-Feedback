@@ -11,7 +11,18 @@ const TOAST_ID = "image-feedback-toasts";
 const executedNodes = new Set();
 
 api.addEventListener("execution_start", () => executedNodes.clear());
-api.addEventListener("executing", ({ detail }) => {
+// ComfyUI dispatches `executing` with the bare node id as `detail`; some
+// frontends wrap it as { node: id }. Accept both.
+api.addEventListener("executing", (event) => {
+    const detail = event?.detail;
+    const id = detail?.node ?? detail;
+    if (typeof id === "number" || typeof id === "string") {
+        executedNodes.add(String(id));
+    }
+});
+// `executed` carries the real (non-display) node id, which also covers nodes
+// shown through group wrappers.
+api.addEventListener("executed", ({ detail }) => {
     if (detail?.node != null) executedNodes.add(String(detail.node));
 });
 
@@ -72,12 +83,35 @@ function linkedNodeId(node, inputName) {
 // Fallback: find the image the source node is currently displaying
 // (PreviewImage/SaveImage render via a DOM widget holding an <img>).
 async function fetchSourceNodeImage(srcNode) {
+    // Current frontends keep static previews in node.imgs (HTMLImageElements
+    // drawn on the canvas), not in a widget's DOM element.
+    const preview = srcNode?.imgs?.[srcNode.imageIndex ?? 0];
+    if (preview?.src) return await fetchPngBlob(preview.src);
+    // Older/custom nodes may put the image inside a DOM widget instead.
     for (const widget of srcNode?.widgets ?? []) {
         const root = widget.element ?? widget.domWidget?.element;
         const img = root?.querySelector?.("img") ?? (root?.tagName === "IMG" ? root : null);
         if (img?.src) return await fetchPngBlob(img.src);
     }
     return null;
+}
+
+// Resolve the image without awaiting it: the promise is handed straight to
+// ClipboardItem so clipboard.write() stays inside the button's user activation
+// (the same pattern ComfyUI uses for its own Copy Image).
+async function resolvePngBlob(node, srcNode) {
+    if (executedNodes.has(String(node.id))) {
+        try {
+            return await fetchPngBlob(
+                api.apiURL(
+                    `/view?filename=${encodeURIComponent(node.id)}.png&subfolder=image_feedback&type=temp`
+                )
+            );
+        } catch {
+            // Stale/missing copy: fall back to what the source node shows.
+        }
+    }
+    return (await fetchSourceNodeImage(srcNode).catch(() => null)) ?? null;
 }
 
 async function sendImage() {
@@ -98,51 +132,43 @@ async function sendImage() {
         return;
     }
 
-    if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
-        showToast(
-            "Image Feedback: this browser/context doesn't support clipboard writes " +
-                "(needs localhost or HTTPS).",
-            true
+    // Start resolving the image now, but don't await it: the promise goes
+    // straight into ClipboardItem so write() happens during the button click's
+    // user activation. Pasting is independent of the clipboard outcome.
+    const pngPromise = resolvePngBlob(this, srcNode);
+
+    let clipboardDone;
+    if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+        try {
+            clipboardDone = navigator.clipboard
+                .write([
+                    new ClipboardItem({
+                        "image/png": pngPromise.then((blob) => {
+                            if (!blob) throw new Error("no image yet");
+                            return blob;
+                        }),
+                    }),
+                ])
+                .then(() => null, (e) => e);
+        } catch (e) {
+            clipboardDone = Promise.resolve(e);
+        }
+    } else {
+        clipboardDone = Promise.resolve(
+            new Error(
+                "this browser/context doesn't support clipboard writes (needs localhost or HTTPS)"
+            )
         );
-        return;
     }
 
-    // 1. Get the image: prefer the copy our Python node saved during the last
-    //    execution (only if this node actually executed since the graph was
-    //    loaded/run started); fall back to whatever the source node is showing.
-    let pngBlob = null;
-    if (executedNodes.has(String(this.id))) {
-        try {
-            pngBlob = await fetchPngBlob(
-                api.apiURL(
-                    `/view?filename=${encodeURIComponent(this.id)}.png&subfolder=image_feedback&type=temp`
-                )
-            );
-        } catch {
-            pngBlob = null;
-        }
-    }
-    if (!pngBlob) {
-        pngBlob = await fetchSourceNodeImage(srcNode).catch(() => null);
-    }
+    const pngBlob = await pngPromise.catch(() => null);
     if (!pngBlob) {
         showToast("Image Feedback: no image yet — run the graph first.", true);
         return;
     }
 
-    // 2. Copy to clipboard. Passing a (resolved) promise into ClipboardItem
-    //    keeps the user-activation from the button click alive (same trick
-    //    the frontend uses for its own Copy Image).
-    try {
-        await navigator.clipboard.write([
-            new ClipboardItem({ "image/png": Promise.resolve(pngBlob) }),
-        ]);
-    } catch (e) {
-        showToast(`Image Feedback: clipboard copy failed (${e?.message ?? e}).`, true);
-        return;
-    }
-
-    // 3. Paste into the target LoadImage node.
+    // Paste into the target LoadImage node. pasteFiles() is async in current
+    // frontends: it uploads via /upload/image before setting the widget.
     const file = new File([pngBlob], `feedback_${this.id}_${Date.now()}.png`, {
         type: "image/png",
     });
@@ -174,14 +200,23 @@ async function sendImage() {
                     ? `${data.subfolder}/${data.name}`
                     : data.name;
             widget.value = fullName;
-            if (widget.options?.values && !widget.options.values.includes(fullName)) {
-                widget.options.values.push(fullName);
+            const values = widget.options?.values;
+            if (Array.isArray(values) && !values.includes(fullName)) {
+                values.push(fullName);
             }
             widget.callback?.(fullName);
         }
         tgtNode.setDirtyCanvas?.(true, true);
     } catch (e) {
         showToast(`Image Feedback: paste into target failed (${e?.message ?? e}).`, true);
+    }
+
+    const clipboardError = await clipboardDone;
+    if (clipboardError) {
+        showToast(
+            `Image Feedback: clipboard copy failed (${clipboardError?.message ?? clipboardError}).`,
+            true
+        );
     }
 }
 
