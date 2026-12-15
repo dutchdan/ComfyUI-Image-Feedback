@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 
@@ -85,13 +86,24 @@ class ImageFeedbackSend:
         # Keep a copy of the source image so the frontend button can fetch it
         # at click time via /view?filename=<unique_id>.png&subfolder=image_feedback&type=temp
         # NOTE: only the first image of a batch is copied (see README limits).
-        safe_id = re.sub(r"[^\w.-]", "_", str(unique_id))
-        os.makedirs(_temp_dir(), exist_ok=True)
-        img = (255.0 * source[0].cpu().numpy()).clip(0, 255).astype(np.uint8)
-        if img.ndim == 3 and img.shape[2] == 4:
-            # RGBA/mask-batch tensors would make PIL's RGB path blow up.
-            img = img[..., :3]
-        Image.fromarray(img).save(os.path.join(_temp_dir(), f"{safe_id}.png"))
+        # A failure here must never fail the whole execution: this node is
+        # decorative plumbing, so log and carry on.
+        try:
+            if source.shape[0] == 0:
+                return ()
+            safe_id = re.sub(r"[^\w.-]", "_", str(unique_id))
+            os.makedirs(_temp_dir(), exist_ok=True)
+            img = (255.0 * source[0].cpu().numpy()).clip(0, 255).astype(np.uint8)
+            if img.ndim == 3 and img.shape[2] == 4:
+                # RGBA/mask-batch tensors would make PIL's RGB path blow up.
+                img = img[..., :3]
+            elif img.ndim == 3 and img.shape[2] == 1:
+                # Single-channel tensor: (H, W, 1) confuses PIL's mode
+                # detection, so drop the channel axis.
+                img = img[..., 0]
+            Image.fromarray(img).save(os.path.join(_temp_dir(), f"{safe_id}.png"))
+        except Exception:
+            logging.exception("Image Feedback: could not save temp copy")
         return ()
 
 

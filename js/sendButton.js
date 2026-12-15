@@ -149,10 +149,11 @@ async function sendImage() {
     try {
         if (typeof tgtNode.pasteFiles === "function") {
             // Installed on LoadImage nodes by the frontend: uploads to
-            // /upload/image and sets the node's image widget.
-            tgtNode.pasteFiles([file]);
+            // /upload/image and sets the node's image widget. Awaited so a
+            // rejection lands in our catch instead of silently vanishing.
+            await tgtNode.pasteFiles([file]);
         } else if (typeof tgtNode.pasteFile === "function") {
-            tgtNode.pasteFile(file);
+            await tgtNode.pasteFile(file);
         } else {
             // Manual fallback: upload, then set the combo widget ourselves.
             const fd = new FormData();
