@@ -35,7 +35,7 @@ Restart ComfyUI. The node appears under `image/feedback` as **Image Feedback**.
 
 ## Usage
 
-1. Build a graph, e.g. the bundled `example_workflow.json`:
+1. Build a graph:
    - Load Image → Preview Image (what you want to copy)
    - Load Image (the receiver — can be anywhere on the canvas)
    - Image Feedback: `source` ← Preview/Save Image output, `target` ← Load Image output

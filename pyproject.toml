@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-image-feedback"
 description = "One-click send button: copies the image from a Preview/Save Image node to the clipboard and pastes it into a Load Image node."
-version = "1.0.0"
+version = "1.0.1"
 license = "MIT"
 
 [project.urls]
@@ -10,3 +10,4 @@ Repository = "https://github.com/dutchdan/ComfyUI-Image-Feedback"
 [tool.comfy]
 PublisherId = "dutchdan"
 DisplayName = "ComfyUI-Image-Feedback"
+include = ["*.py", "js/**/*", "README.md"]
