@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+import time
 
 import numpy as np
 from PIL import Image
@@ -12,27 +13,34 @@ def _temp_dir():
     return os.path.join(folder_paths.get_temp_directory(), "image_feedback")
 
 
-def _sweep_stale_images():
-    """Delete copies left over from previous server sessions.
+# Housekeeping only: freshness is enforced client-side (the send button only
+# fetches a copy after this node has executed in the current session).
+_STALE_AGE_SECONDS = 24 * 60 * 60
 
-    ComfyUI's temp directory survives restarts, so without this sweep the
-    send button could fetch a stale image from an earlier session even if
-    the graph never ran in this one. Files written after this point are
-    guaranteed to come from a live-session execution.
+
+def _sweep_stale_images():
+    """Remove old temp copies, without touching files a live process may use.
+
+    ComfyUI's temp directory survives restarts and can be shared by several
+    ComfyUI processes. Deleting every PNG at import could wipe a copy written
+    by another process mid-run, so only files older than a day are removed.
     """
     temp_dir = _temp_dir()
+    cutoff = time.time() - _STALE_AGE_SECONDS
     try:
-        entries = os.listdir(temp_dir)
+        entries = os.scandir(temp_dir)
     except FileNotFoundError:
         return
-    for name in entries:
-        if not name.endswith(".png"):
-            continue
-        try:
-            os.remove(os.path.join(temp_dir, name))
-        except OSError:
-            # Another process may hold the file; the next sweep will get it.
-            pass
+    with entries:
+        for entry in entries:
+            if not entry.name.endswith(".png"):
+                continue
+            try:
+                if entry.stat().st_mtime < cutoff:
+                    os.remove(entry.path)
+            except OSError:
+                # Another process may hold the file; the next sweep gets it.
+                pass
 
 
 _sweep_stale_images()
@@ -91,7 +99,8 @@ class ImageFeedbackSend:
         try:
             if source.shape[0] == 0:
                 return ()
-            safe_id = re.sub(r"[^\w.-]", "_", str(unique_id))
+            # ASCII mode matches JS's \w, so the frontend fetches the same name.
+            safe_id = re.sub(r"[^\w.-]", "_", str(unique_id), flags=re.ASCII)
             os.makedirs(_temp_dir(), exist_ok=True)
             img = (255.0 * source[0].cpu().numpy()).clip(0, 255).astype(np.uint8)
             if img.ndim == 3 and img.shape[2] == 4:

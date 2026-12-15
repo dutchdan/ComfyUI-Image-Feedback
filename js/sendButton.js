@@ -102,9 +102,11 @@ async function fetchSourceNodeImage(srcNode) {
 async function resolvePngBlob(node, srcNode) {
     if (executedNodes.has(String(node.id))) {
         try {
+            // Same ASCII-safe id the Python node uses for the temp filename.
+            const safeId = String(node.id).replace(/[^\w.-]/g, "_");
             return await fetchPngBlob(
                 api.apiURL(
-                    `/view?filename=${encodeURIComponent(node.id)}.png&subfolder=image_feedback&type=temp`
+                    `/view?filename=${encodeURIComponent(safeId)}.png&subfolder=image_feedback&type=temp`
                 )
             );
         } catch {

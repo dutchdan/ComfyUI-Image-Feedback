@@ -10,4 +10,4 @@ Repository = "https://github.com/dutchdan/ComfyUI-Image-Feedback"
 [tool.comfy]
 PublisherId = "dutchdan"
 DisplayName = "ComfyUI-Image-Feedback"
-include = ["*.py", "js/**/*", "README.md"]
+include = ["*.py", "js/**/*", "README.md", "LICENSE"]
