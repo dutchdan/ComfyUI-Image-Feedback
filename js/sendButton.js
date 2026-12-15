@@ -46,6 +46,7 @@ async function fetchPngBlob(url) {
     canvas.width = bitmap.width;
     canvas.height = bitmap.height;
     canvas.getContext("2d").drawImage(bitmap, 0, 0);
+    bitmap.close();
     return new Promise((resolve, reject) => {
         canvas.toBlob(
             (b) => (b ? resolve(b) : reject(new Error("PNG conversion failed"))),
@@ -166,11 +167,16 @@ async function sendImage() {
             const data = await res.json();
             const widget = tgtNode.widgets?.find((w) => w.name === "image");
             if (!widget) throw new Error("target node has no 'image' widget");
-            widget.value = data.name;
-            if (widget.options?.values && !widget.options.values.includes(data.name)) {
-                widget.options.values.push(data.name);
+            // Match the frontend's own convention for nested uploads.
+            const fullName =
+                data.subfolder && data.subfolder.length
+                    ? `${data.subfolder}/${data.name}`
+                    : data.name;
+            widget.value = fullName;
+            if (widget.options?.values && !widget.options.values.includes(fullName)) {
+                widget.options.values.push(fullName);
             }
-            widget.callback?.(data.name);
+            widget.callback?.(fullName);
         }
         tgtNode.setDirtyCanvas?.(true, true);
     } catch (e) {
@@ -203,7 +209,6 @@ app.registerExtension({
             }, {
                 serialize: false,
             });
-            this.serialize_widgets = true;
         };
     },
 });

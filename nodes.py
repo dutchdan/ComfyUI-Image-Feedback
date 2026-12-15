@@ -19,15 +19,16 @@ def _sweep_stale_images():
     the graph never ran in this one. Files written after this point are
     guaranteed to come from a live-session execution.
     """
+    temp_dir = _temp_dir()
     try:
-        entries = os.listdir(_temp_dir())
+        entries = os.listdir(temp_dir)
     except FileNotFoundError:
         return
     for name in entries:
         if not name.endswith(".png"):
             continue
         try:
-            os.remove(os.path.join(_temp_dir(), name))
+            os.remove(os.path.join(temp_dir, name))
         except OSError:
             # Another process may hold the file; the next sweep will get it.
             pass
@@ -87,6 +88,9 @@ class ImageFeedbackSend:
         safe_id = re.sub(r"[^\w.-]", "_", str(unique_id))
         os.makedirs(_temp_dir(), exist_ok=True)
         img = (255.0 * source[0].cpu().numpy()).clip(0, 255).astype(np.uint8)
+        if img.ndim == 3 and img.shape[2] == 4:
+            # RGBA/mask-batch tensors would make PIL's RGB path blow up.
+            img = img[..., :3]
         Image.fromarray(img).save(os.path.join(_temp_dir(), f"{safe_id}.png"))
         return ()
 

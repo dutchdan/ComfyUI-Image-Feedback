@@ -49,6 +49,7 @@ Restart ComfyUI. The node appears under `image/feedback` as **Image Feedback**.
 - **Clipboard needs a secure context.** `navigator.clipboard` works on `localhost` and the ComfyUI desktop app; if you reach ComfyUI over a plain-HTTP LAN IP the browser blocks clipboard writes.
 - **Batches:** only the first image of a batch is copied/pasted.
 - The pasted file lands in `ComfyUI/input/` as `feedback_<node_id>_<timestamp>.png`, so it shows up in the Load Image dropdown like any upload.
+- The temp copy is keyed by node id: if two different graphs both have an Image Feedback node with the same id in one server session, the last one to run wins the file. You can never paste a wrong image from it (a stale fetch fails and the button falls back to the node's displayed image), but the file itself is shared.
 
 ## Requirements
 
